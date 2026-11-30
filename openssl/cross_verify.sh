@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+#
+# cross_verify.sh
+# ===============
+# Independent verification with a SECOND, unrelated implementation.
+#
+# Activity 19 - Digital Document Signing and Verification Portal
+#
+# The Python portal and the OpenSSL command line tool share no code. If OpenSSL
+# accepts a signature our Python app produced, and our Python app accepts a
+# signature OpenSSL produced, then both implement the same standard
+# (RSASSA-PKCS1-v1_5 with SHA-256, RFC 8017) rather than agreeing with
+# themselves. That is what makes this a real cross-check and not a self-test.
+#
+# It also confirms the SHA-256 digest independently with `sha256sum`.
+#
+# Usage:  bash openssl/cross_verify.sh
+#
+set -u -o pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/activity19_openssl_XXXXXX")"
+PY="${PYTHON:-python3}"
+CLI="$ROOT/src/cli.py"
+
+pass=0; fail=0
+line() { printf '%s\n' "----------------------------------------------------------------------------"; }
+dline(){ printf '%s\n' "============================================================================"; }
+
+# ok <expected: PASS|FAIL> <exit-status> <description>
+ok() {
+  local expect="$1" status="$2" desc="$3"
+  if { [ "$expect" = "PASS" ] && [ "$status" -eq 0 ]; } || \
+     { [ "$expect" = "FAIL" ] && [ "$status" -ne 0 ]; }; then
+    printf '  [ OK ]  %s\n' "$desc"; pass=$((pass+1))
+  else
+    printf '  [FAIL]  %s   (expected %s, got exit status %s)\n' "$desc" "$expect" "$status"
+    fail=$((fail+1))
+  fi
+}
+
+# Portable hex dump: xxd is absent on many minimal images, od is in coreutils.
+hexdump_p() { od -An -v -tx1 | tr -d ' \n'; }
+
+cleanup() { [ "${KEEP:-0}" = "1" ] || rm -rf "$WORK"; }
+trap cleanup EXIT
+
+dline
+echo "CROSS-IMPLEMENTATION VERIFICATION:  Python 'cryptography'  <->  OpenSSL CLI"
+dline
+echo "  openssl : $(openssl version)"
+echo "  python  : $($PY --version 2>&1)"
+echo "  workdir : $WORK"
+echo
+
+# --------------------------------------------------------------------------- #
+# 0. Build the scenario
+# --------------------------------------------------------------------------- #
+DOC="$WORK/agreement.txt"
+cat > "$DOC" <<'TXT'
+MEMORANDUM OF UNDERSTANDING
+This document authorises the release of Rs 50,000 to the vendor.
+Signed by: Sana
+TXT
+
+MOD="$WORK/agreement_modified.txt"
+sed 's/Rs 50,000/Rs 95,000/' "$DOC" > "$MOD"
+
+line
+echo "STEP 1  Generate the key pair with OPENSSL (not with Python)"
+line
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+        -out "$WORK/sana_private.pem" 2>/dev/null
+chmod 600 "$WORK/sana_private.pem"
+openssl rsa -in "$WORK/sana_private.pem" -pubout -out "$WORK/sana_public.pem" 2>/dev/null
+# A second, unrelated key pair - the "incorrect public key" case.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+        -out "$WORK/ishan_private.pem" 2>/dev/null
+openssl rsa -in "$WORK/ishan_private.pem" -pubout -out "$WORK/ishan_public.pem" 2>/dev/null
+echo "  sana_public.pem  and  ishan_public.pem  created"
+echo "  key details:"
+openssl rsa -in "$WORK/sana_public.pem" -pubin -text -noout 2>/dev/null \
+  | grep -Ei 'Public-Key|Exponent' | sed 's/^/    /'
+
+line
+echo "STEP 2  Confirm the SHA-256 digest with three independent tools"
+line
+D_OPENSSL=$(openssl dgst -sha256 "$DOC" | awk '{print $NF}')
+D_COREUTIL=$(sha256sum "$DOC" | awk '{print $1}')
+D_PYTHON=$($PY "$CLI" hash "$DOC" | awk '{print $1}')
+printf '  openssl dgst -sha256 : %s\n' "$D_OPENSSL"
+printf '  sha256sum            : %s\n' "$D_COREUTIL"
+printf '  our python app       : %s\n' "$D_PYTHON"
+[ "$D_OPENSSL" = "$D_COREUTIL" ] && [ "$D_COREUTIL" = "$D_PYTHON" ]
+ok PASS $? "all three tools agree on the SHA-256 digest"
+printf '\n  digest of the MODIFIED document: %s\n' "$(sha256sum "$MOD" | awk '{print $1}')"
+echo "  (completely different, although only 2 characters of text changed)"
+
+line
+echo "STEP 3  Sign with OPENSSL, verify with OUR PYTHON APP"
+line
+openssl dgst -sha256 -sign "$WORK/sana_private.pem" \
+        -out "$WORK/agreement.txt.sig" "$DOC"
+echo "  signature produced by: openssl dgst -sha256 -sign"
+echo
+$PY "$CLI" verify "$DOC" --key "$WORK/sana_public.pem" \
+     --signature "$WORK/agreement.txt.sig" > "$WORK/out1.txt" 2>&1
+st=$?; sed 's/^/    /' "$WORK/out1.txt"
+ok PASS $st "our Python verifier accepts an OpenSSL-generated signature"
+
+line
+echo "STEP 4  Sign with OUR PYTHON APP, verify with OPENSSL"
+line
+cp "$DOC" "$WORK/pyagreement.txt"
+$PY "$CLI" sign "$WORK/pyagreement.txt" --key "$WORK/sana_private.pem" \
+     --signer Sana > "$WORK/out2.txt" 2>&1
+grep -E 'SHA-256|signature  ' "$WORK/out2.txt" | sed 's/^/    /'
+echo
+openssl dgst -sha256 -verify "$WORK/sana_public.pem" \
+        -signature "$WORK/pyagreement.txt.sig" "$WORK/pyagreement.txt" \
+        > "$WORK/out3.txt" 2>&1
+st=$?; sed 's/^/    openssl says: /' "$WORK/out3.txt"
+ok PASS $st "OpenSSL accepts a signature generated by our Python app"
+echo
+echo "  => Both directions succeed, so both tools implement RFC 8017"
+echo "     RSASSA-PKCS1-v1_5 with SHA-256 identically. The agreement is on the"
+echo "     standard, not on a shared bug."
+
+line
+echo "STEP 5  The failure cases, checked by OPENSSL itself"
+line
+
+echo "  5a. MODIFIED document, correct public key, valid signature"
+openssl dgst -sha256 -verify "$WORK/sana_public.pem" \
+        -signature "$WORK/agreement.txt.sig" "$MOD" > "$WORK/o.txt" 2>&1
+st=$?; sed 's/^/      openssl says: /' "$WORK/o.txt"
+ok FAIL $st "tampered document is rejected (integrity)"
+echo
+
+echo "  5b. Original document, INCORRECT public key, valid signature"
+openssl dgst -sha256 -verify "$WORK/ishan_public.pem" \
+        -signature "$WORK/agreement.txt.sig" "$DOC" > "$WORK/o.txt" 2>&1
+st=$?; sed 's/^/      openssl says: /' "$WORK/o.txt"
+ok FAIL $st "wrong public key is rejected (authentication)"
+echo
+
+echo "  5c. Original document, correct public key, DAMAGED signature (1 bit flipped)"
+$PY - "$WORK/agreement.txt.sig" "$WORK/damaged.sig" <<'PYX'
+import sys, pathlib
+b = bytearray(pathlib.Path(sys.argv[1]).read_bytes())
+b[100] ^= 0b0000_0001          # flip a single bit
+pathlib.Path(sys.argv[2]).write_bytes(bytes(b))
+PYX
+openssl dgst -sha256 -verify "$WORK/sana_public.pem" \
+        -signature "$WORK/damaged.sig" "$DOC" > "$WORK/o.txt" 2>&1
+st=$?; sed 's/^/      openssl says: /' "$WORK/o.txt"
+ok FAIL $st "one flipped bit in the signature is rejected"
+echo
+
+echo "  5d. Original document, correct public key, TRUNCATED signature"
+head -c 200 "$WORK/agreement.txt.sig" > "$WORK/truncated.sig"
+openssl dgst -sha256 -verify "$WORK/sana_public.pem" \
+        -signature "$WORK/truncated.sig" "$DOC" > "$WORK/o.txt" 2>&1
+st=$?; sed 's/^/      openssl says: /' "$WORK/o.txt"
+ok FAIL $st "truncated signature is rejected"
+echo
+
+echo "  5e. The same four cases, judged by OUR PYTHON APP"
+for case in "modified:$MOD:$WORK/sana_public.pem:$WORK/agreement.txt.sig" \
+            "wrongkey:$DOC:$WORK/ishan_public.pem:$WORK/agreement.txt.sig" \
+            "damaged:$DOC:$WORK/sana_public.pem:$WORK/damaged.sig" \
+            "truncated:$DOC:$WORK/sana_public.pem:$WORK/truncated.sig"; do
+  IFS=':' read -r name d k s <<< "$case"
+  $PY "$CLI" verify "$d" --key "$k" --signature "$s" >/dev/null 2>&1
+  ok FAIL $? "python verifier also rejects the '$name' case"
+done
+
+line
+echo "STEP 6  Inside the signature: recover the DigestInfo structure"
+line
+echo "  Applying the PUBLIC key to the signature recovers the DigestInfo that was"
+echo "  signed: an ASN.1 SEQUENCE holding the OID for SHA-256 and the 32-byte"
+echo "  digest. This proves the private key operated on the DIGEST, not on the"
+echo "  document itself - the hash-then-sign construction, made visible."
+echo
+if openssl pkeyutl -verifyrecover -pubin -inkey "$WORK/sana_public.pem" \
+        -in "$WORK/agreement.txt.sig" -out "$WORK/digestinfo.der" 2>/dev/null; then
+  echo "  ASN.1 structure recovered from the signature:"
+  openssl asn1parse -inform DER -in "$WORK/digestinfo.der" 2>/dev/null | sed 's/^/    /'
+  echo
+  RECOVERED=$(tail -c 32 "$WORK/digestinfo.der" | hexdump_p)
+  printf '  digest embedded in the signature : %s\n' "$RECOVERED"
+  printf '  digest computed from the document: %s\n' "$D_OPENSSL"
+  [ "$RECOVERED" = "$D_OPENSSL" ]
+  ok PASS $? "the digest recovered from the signature equals the document's digest"
+else
+  echo "  (this OpenSSL build does not support -verifyrecover - step skipped)"
+fi
+echo
+
+line
+echo "STEP 7  Signing is not encryption"
+line
+echo "  The signature does NOT hide the document. Here are the first two lines of"
+echo "  the signed file, still perfectly readable with no key at all:"
+head -2 "$DOC" | sed 's/^/      /'
+echo
+echo "  For comparison, encrypting the same file with the PUBLIC key produces"
+echo "  ciphertext that nobody can read without the PRIVATE key:"
+openssl pkeyutl -encrypt -pubin -inkey "$WORK/sana_public.pem" \
+        -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+        -in <(head -c 64 "$DOC") -out "$WORK/cipher.bin" 2>/dev/null \
+  && { echo "      ciphertext (first 32 bytes, hex):"
+       printf '        %s\n' "$(head -c 32 "$WORK/cipher.bin" | hexdump_p)"; }
+echo
+echo "      SIGN    : private key -> public key checks  => integrity, authenticity"
+echo "      ENCRYPT : public  key -> private key reads  => confidentiality"
+
+dline
+echo "RESULT:  $pass checks passed, $fail failed"
+dline
+[ "$fail" -eq 0 ] || exit 1
