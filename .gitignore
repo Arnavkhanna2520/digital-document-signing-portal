@@ -1,0 +1,26 @@
+# ---- never commit key material or signatures -----------------------------
+# A committed private key is a leaked private key. The demo generates its own.
+keys/
+*.pem
+*.key
+*.sig
+*.sigmeta.json
+demo_run/
+# ---- python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+# ---- editors / os ---------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+# ---- scratch --------------------------------------------------------------
+*.log
+*.tmp

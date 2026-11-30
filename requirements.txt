@@ -1,0 +1,9 @@
+# Digital Document Signing and Verification Portal - Activity 19
+#
+# Exactly one third-party dependency. Everything else (the web portal, the CLI,
+# the test runners) uses the Python standard library.
+#
+# 'cryptography' is a maintained Python binding over OpenSSL. We use it rather
+# than implementing RSA or SHA-256 by hand: writing your own crypto primitives
+# is how timing and padding-oracle bugs get introduced.
+cryptography>=41.0.0
