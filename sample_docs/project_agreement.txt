@@ -1,0 +1,16 @@
+PROJECT AGREEMENT
+=================
+
+Project   : Digital Document Signing and Verification Portal
+Course    : Cryptography and Network Security
+Activity  : 19
+Team      : Sana, Ishan and one more member (group of three)
+Date      : 30 November 2026
+
+Terms
+-----
+1. The vendor shall deliver the completed portal by 15 December 2026.
+2. On acceptance, a payment of Rs 50,000 shall be released to the vendor.
+3. Any change to the amount in clause 2 requires a fresh signature.
+
+Authorised by : Sana (Finance)
