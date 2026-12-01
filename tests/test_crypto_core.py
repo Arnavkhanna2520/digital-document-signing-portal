@@ -11,6 +11,7 @@ tests/run_security_tests.py.
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -89,7 +90,15 @@ class TestKeys(TempDirCase):
         self.assertEqual(cc.load_private_key(priv).key_size, 2048)
         self.assertEqual(cc.load_public_key(pub).key_size, 2048)
 
+    @unittest.skipIf(
+        os.name == "nt",
+        "POSIX permission bits are not implemented on Windows: os.open's mode "
+        "argument is accepted but ignored, and st_mode always reports 0o666 or "
+        "0o444. File access there is governed by NTFS ACLs, which this test "
+        "cannot express. See SECURITY_ANALYSIS.md section 8.",
+    )
     def test_private_key_permissions_are_owner_only(self):
+        """On POSIX, the private key must not be readable by group or others."""
         priv, _ = cc.generate_keypair(self.d / "p.pem", self.d / "q.pem")
         self.assertEqual(priv.stat().st_mode & 0o077, 0,
                          "private key must not be readable by group or others")

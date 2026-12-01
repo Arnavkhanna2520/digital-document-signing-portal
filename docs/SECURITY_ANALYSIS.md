@@ -253,7 +253,7 @@ audience uses every day.
 | Concern | What the code does |
 |---|---|
 | Home-made crypto | none; `cryptography` (over OpenSSL) supplies all primitives |
-| Private key file permissions | `os.open(..., 0o600)` at creation, so there is no world-readable window |
+| Private key file permissions | `os.open(..., 0o600)` at creation, so there is no world-readable window. **POSIX only** — Windows accepts the mode and ignores it, governing access by NTFS ACLs instead, so the key inherits its folder's permissions. We found this by running the unit tests on Windows, where `st_mode & 0o077` came back as `0o66` rather than `0`. The test is now skipped there with that reason recorded, and on Windows the `--passphrase` option, not file permissions, is what protects a key at rest |
 | Private key at rest | optional PKCS#8 + AES passphrase wrapping |
 | Large files | SHA-256 streamed in 64 KiB chunks; memory use is constant |
 | Signature length confusion | explicit length check before the RSA operation |

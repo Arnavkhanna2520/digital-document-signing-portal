@@ -168,6 +168,12 @@ def generate_keypair(
 
     # Create the private key file with restrictive permissions from the start,
     # so there is no window where it is world-readable.
+    #
+    # PLATFORM NOTE: this is a POSIX guarantee only. Windows accepts the mode
+    # argument and ignores it - file access there is governed by NTFS ACLs, and
+    # the key inherits the permissions of the folder it is written into. On
+    # Windows, keep key files inside your own user profile and rely on the
+    # --passphrase option rather than on file permissions.
     fd = os.open(priv_p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(priv_pem)
